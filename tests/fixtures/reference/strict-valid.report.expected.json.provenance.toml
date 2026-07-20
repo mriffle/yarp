@@ -1,0 +1,17 @@
+fixture_id = "GOLD-REPORT-001"
+input = "../synthetic/strict-valid.fasta"
+input_sha256 = "c5031d21884c908635f504f0c0fbfda239f28f52569c78366b954f5399fc8d9f"
+output_sha256 = "afe2f752e1e4a8c816797c52641e968afdb4422ee2c00efac94588735857e261"
+requirements = ["YARP-FASTA-001", "YARP-FASTA-003", "YARP-PROT-001", "YARP-FIXTURE-006"]
+command = "python3 tools/reference_oracle.py report tests/fixtures/synthetic/strict-valid.fasta"
+oracle_version = "1"
+oracle_sha256 = "0d8eadae8f8bcd59dc2a638db766cc6f85bd787fb6fb58e7d5878ccb50e79898"
+derivation = "Canonical serialization of the manually enumerated GOLD-TRYPSIN-001 records"
+author = "OpenAI Codex independent-oracle implementation"
+review_status = "requires-human-review"
+
+manual_review_notes = """
+The input checksum is over the exact committed FASTA bytes. Headers and
+normalized sequences were compared character by character. Peptide rows match
+GOLD-TRYPSIN-001 and coordinates concatenate without gaps or overlaps.
+"""

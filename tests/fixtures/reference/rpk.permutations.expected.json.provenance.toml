@@ -1,0 +1,12 @@
+fixture_id = "GOLD-PERMUTE-RPK-001"
+requirements = ["YARP-PROT-002", "YARP-PROT-003", "YARP-DECOY-002", "YARP-FIXTURE-002"]
+peptide = "RPK"
+output_sha256 = "7b8514ac5b0ce710cfacc3625c71b5ebb3b23178e761a1d8cbc8936fdeff9c03"
+boundary_before = false
+author = "OpenAI Codex independent-oracle implementation"
+review_status = "requires-human-review"
+
+manual_derivation = """
+RP is one protected movable block and terminal K is fixed. There is only one
+block order, RPK, so no legal distinct protected-block rearrangement exists.
+"""

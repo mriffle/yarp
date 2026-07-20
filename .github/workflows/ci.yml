@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  linux-quality:
+    name: Linux quality gates
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Cache Cargo data
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-quality-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+
+      - name: Verify pinned compiler
+        run: rustc --version | grep -F "rustc 1.79.0 "
+
+      - name: Verify formatting
+        run: cargo fmt --all -- --check
+
+      - name: Lint every target and feature
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings -W clippy::pedantic
+
+      - name: Build with the committed dependency graph
+        run: cargo build --locked --all-targets
+
+      - name: Run the complete fast test suite
+        run: timeout 600 cargo test --locked --all-targets --all-features
+
+      - name: Run doctests
+        run: timeout 300 cargo test --locked --doc --all-features
+
+      - name: Validate independent scientific reference fixtures
+        run: timeout 120 sh scripts/run_reference_validation.sh
+
+      - name: Build documentation with warnings denied
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --no-deps --all-features
+
+      - name: Smoke-test the debug binary
+        run: sh scripts/native_smoke.sh target/debug/yarp target/smoke/seeded-output.fasta
+
+  cross-platform:
+    name: ${{ matrix.platform }} / ${{ matrix.profile }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15-intel, windows-2022]
+        profile: [debug, release]
+        include:
+          - os: ubuntu-22.04
+            platform: Linux
+            binary: target/debug/yarp
+          - os: macos-15-intel
+            platform: macOS Intel
+            binary: target/debug/yarp
+          - os: windows-2022
+            platform: Windows
+            binary: target/debug/yarp.exe
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Cache Cargo data
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ matrix.profile }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+
+      - name: Verify pinned compiler
+        shell: bash
+        run: rustc --version | grep -F "rustc 1.79.0 "
+
+      - name: Test debug profile
+        if: matrix.profile == 'debug'
+        run: cargo test --locked --all-targets --all-features
+
+      - name: Test release profile
+        if: matrix.profile == 'release'
+        run: cargo test --locked --release --all-targets --all-features
+
+      - name: Build debug binary
+        if: matrix.profile == 'debug'
+        run: cargo build --locked
+
+      - name: Build release binary
+        if: matrix.profile == 'release'
+        run: cargo build --locked --release
+
+      - name: Select binary path
+        id: binary
+        shell: bash
+        run: |
+          binary="${{ matrix.binary }}"
+          if [ "${{ matrix.profile }}" = "release" ]; then
+            binary=$(echo "$binary" | sed 's|target/debug/|target/release/|')
+          fi
+          echo "path=$binary" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke-test packaged behavior
+        shell: bash
+        run: sh scripts/native_smoke.sh "${{ steps.binary.outputs.path }}" target/smoke/seeded-output.fasta
+
+      - name: Upload seeded output for comparison
+        uses: actions/upload-artifact@v7
+        with:
+          name: seeded-${{ runner.os }}-${{ matrix.profile }}
+          path: target/smoke/seeded-output.fasta
+          if-no-files-found: error
+          retention-days: 7
+
+  seeded-equivalence:
+    name: Cross-platform seeded equivalence
+    needs: cross-platform
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Download seeded outputs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: seeded-*
+          path: target/cross-platform
+
+      - name: Compare every platform and profile
+        run: sh scripts/compare_seeded_outputs.sh target/cross-platform

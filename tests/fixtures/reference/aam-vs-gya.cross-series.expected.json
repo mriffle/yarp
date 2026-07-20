@@ -1,0 +1,14 @@
+{
+  "candidate_peptide": "GYA",
+  "matches": {
+    "b": [],
+    "y": []
+  },
+  "score": 0,
+  "series_scores": {
+    "b": 0,
+    "y": 0
+  },
+  "target_peptide": "AAM",
+  "tolerance_uda": 10000
+}

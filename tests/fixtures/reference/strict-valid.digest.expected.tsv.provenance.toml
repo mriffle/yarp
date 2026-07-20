@@ -1,0 +1,18 @@
+fixture_id = "GOLD-TRYPSIN-001"
+input = "../synthetic/strict-valid.fasta"
+input_sha256 = "c5031d21884c908635f504f0c0fbfda239f28f52569c78366b954f5399fc8d9f"
+output_sha256 = "c55bf47e77b54fee66c7ead5a12eee325df2fb7d52dd93f46ae73fde8c7ed20a"
+requirements = ["YARP-FASTA-003", "YARP-PROT-001", "YARP-FIXTURE-002"]
+regressions = ["REG-PROLINE-001"]
+derivation = "Manual cleavage-site enumeration; production YARP was not used"
+author = "OpenAI Codex independent-oracle implementation"
+review_status = "requires-human-review"
+coordinate_system = "zero-based-half-open"
+
+manual_enumeration = """
+no_cleavage: ACDE[0,4). trypsin_proline: AK[0,2), RPQK[2,6),
+where R-P is protected. consecutive_sites: MK[0,2), R[2,3), K[3,4).
+terminal_stop_uo: strip *, then GAUO[0,4). proline_regression:
+AK[0,2), AAPK[2,6). Concatenating each record's expected peptide rows
+reconstructs its normalized input exactly.
+"""

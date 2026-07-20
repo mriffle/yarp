@@ -1,60 +1,120 @@
-mod config;
-mod fasta_processing;
-mod decoy_generation;
-mod protease;
-mod utils;
+#![forbid(unsafe_code)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::wildcard_enum_match_arm
+)]
 
-use std::process;
-use std::time::Instant;
-use std::fs::OpenOptions;
+use std::fs::File;
+use std::io::{self, BufReader, BufWriter, Write};
+use std::process::ExitCode;
 
-use crate::config::Config;
-use crate::fasta_processing::process_fasta;
-use crate::utils::log_and_print;
+use clap::Parser;
+use yarp::{
+    process_fasta, Config, GenerationConfig, ProcessReport, YarpError, ALGORITHM_VERSION,
+    SCORING_VERSION,
+};
 
-const VERSION: &str = "1.3.0";
-const PROGRAM_NAME: &str = "YARP (Yet Another Rearranger of Peptides)";
-
-fn main() {
-    let start_time = Instant::now();
-
-    let config = match Config::new() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Error: {}", e);
-            process::exit(1);
+fn main() -> ExitCode {
+    let config = match Config::try_parse() {
+        Ok(config) => config,
+        Err(error) => {
+            let success = error.exit_code() == 0;
+            if let Err(print_error) = error.print() {
+                eprintln!("failed to print command-line help: {print_error}");
+                return ExitCode::FAILURE;
+            }
+            return if success {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            };
         }
     };
 
-    let log_path = format!("{}.log", config.fasta_file.display());
-    let mut log_file = match OpenOptions::new().create(true).write(true).truncate(true).open(&log_path) {
-        Ok(file) => file,
-        Err(e) => {
-            eprintln!("Error opening log file: {}", e);
-            process::exit(1);
+    match run(&config) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {error}");
+            ExitCode::FAILURE
         }
+    }
+}
+
+fn run(config: &Config) -> Result<(), YarpError> {
+    let generation = GenerationConfig::try_from(config)?;
+    let input = File::open(&config.fasta_file).map_err(|source| YarpError::InputOpen {
+        path: config.fasta_file.clone(),
+        source,
+    })?;
+    let metadata = input.metadata().map_err(|source| YarpError::InputOpen {
+        path: config.fasta_file.clone(),
+        source,
+    })?;
+    if !metadata.is_file() {
+        return Err(YarpError::InputNotRegular {
+            path: config.fasta_file.clone(),
+        });
+    }
+    if config.log_file.as_ref() == Some(&config.fasta_file) {
+        return Err(YarpError::Configuration {
+            message: "--log-file must not name the input FASTA".to_owned(),
+        });
+    }
+    let mut log = if let Some(path) = &config.log_file {
+        Some(BufWriter::new(File::create(path).map_err(|source| {
+            YarpError::Logging {
+                path: path.clone(),
+                source,
+            }
+        })?))
+    } else {
+        None
     };
 
-    if let Err(e) = log_and_print(&mut log_file, &format!("{} v{}", PROGRAM_NAME, VERSION)) {
-        eprintln!("Error writing to log: {}", e);
-    }
-    if let Err(e) = log_and_print(&mut log_file, &format!("Configuration: {:?}", config)) {
-        eprintln!("Error writing to log: {}", e);
-    }
+    let mut reader = BufReader::new(input);
+    let stdout = io::stdout();
+    let mut output = BufWriter::new(stdout.lock());
+    let report = process_fasta(&generation, &mut reader, &mut output)?;
 
-    match process_fasta(&config, &mut log_file) {
-        Ok(count) => {
-            let duration = start_time.elapsed();
-            if let Err(e) = log_and_print(&mut log_file, &format!("Processed {} FASTA entries", count)) {
-                eprintln!("Error writing to log: {}", e);
-            }
-            if let Err(e) = log_and_print(&mut log_file, &format!("Total runtime: {:?}", duration)) {
-                eprintln!("Error writing to log: {}", e);
-            }
-        },
-        Err(e) => {
-            eprintln!("Error processing FASTA file: {}", e);
-            process::exit(1);
-        }
+    if let (Some(path), Some(log)) = (&config.log_file, log.as_mut()) {
+        write_diagnostics(log, &generation, report).map_err(|source| YarpError::Logging {
+            path: path.clone(),
+            source,
+        })?;
     }
+    let stderr = io::stderr();
+    let mut diagnostics = stderr.lock();
+    write_diagnostics(&mut diagnostics, &generation, report)
+        .map_err(|source| YarpError::DiagnosticWrite { source })?;
+    Ok(())
+}
+
+fn write_diagnostics<W: Write>(
+    writer: &mut W,
+    config: &GenerationConfig,
+    report: ProcessReport,
+) -> io::Result<()> {
+    writeln!(
+        writer,
+        "yarp v{}; algorithm={}; scoring={}; method={:?}; protease={:?}; seed={}; shuffles={}",
+        env!("CARGO_PKG_VERSION"),
+        ALGORITHM_VERSION,
+        SCORING_VERSION,
+        config.decoy_method,
+        config.protease,
+        config.seed,
+        config.num_shuffles
+    )?;
+    writeln!(
+        writer,
+        "Processed {} FASTA entries; output records: {}; normalized terminal stops: {}; unchanged decoy proteins: {}; unavoidable peptide identities: {}",
+        report.target_records,
+        report.output_records,
+        report.normalized_terminal_stops,
+        report.unchanged_decoy_proteins,
+        report.unavoidable_peptide_identities
+    )?;
+    writer.flush()
 }

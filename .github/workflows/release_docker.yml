@@ -1,47 +1,115 @@
-name: Build and Push Docker Image
+name: Release Docker image
+
 on:
-  release:
-    types: [released]
   push:
     tags:
-      - 'v*'
-env:
-  DOCKER_REPO: "mriffle/yarp"
-jobs:
-  build-and-push:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out the repo
-        uses: actions/checkout@v3
+      - "v*"
 
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v2
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  DOCKER_REPO: mriffle/yarp
+  RUST_BACKTRACE: 1
+
+jobs:
+  qualify:
+    name: Qualify source and scientific behavior
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify tag matches package version
+        run: sh scripts/verify_release_version.sh "$GITHUB_REF_NAME"
+      - name: Run release-mode test suite
+        run: cargo test --locked --release --all-targets --all-features
+      - name: Run differential reference validation
+        run: sh scripts/run_reference_validation.sh
+      - name: Run pinned OpenMS differential validation
+        run: sh scripts/run_openms_validation.sh
+      - name: Require scientific validation report
+        run: sh scripts/scientific_quality_report.sh target/release-reports/scientific-validation.json
+      - name: Archive Docker qualification evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: docker-release-qualification
+          path: target/release-reports/scientific-validation.json
+          if-no-files-found: error
+          retention-days: 90
+
+  build-test-push:
+    name: Build, smoke-test, and publish image
+    needs: qualify
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v6
+
+      - name: Determine release metadata
+        id: release
+        run: |
+          version=$(sh scripts/verify_release_version.sh "$GITHUB_REF_NAME")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+
+      - name: Build native comparison binary
+        run: cargo build --locked --release
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Generate image tags and labels
+        id: metadata
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.DOCKER_REPO }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.created=${{ steps.release.outputs.created }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.release.outputs.version }}
+
+      - name: Build local image from lockfile
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          build-args: |
+            BUILD_DATE=${{ steps.release.outputs.created }}
+            VCS_REF=${{ github.sha }}
+            VERSION=${{ steps.release.outputs.version }}
+
+      - name: Smoke-test exact local image
+        run: |
+          image="${DOCKER_REPO}:${{ steps.release.outputs.version }}"
+          label=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$image")
+          test "$label" = "${{ steps.release.outputs.version }}"
+          sh scripts/docker_smoke.sh "$image" target/release/yarp
+
+      - name: Log in to Docker Hub after qualification
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_PASSWORD }}
 
-      - name: Extract version parts
-        id: version_parts
+      - name: Push the smoke-tested image tags
+        env:
+          IMAGE_TAGS: ${{ steps.metadata.outputs.tags }}
         run: |
-          VERSION=${GITHUB_REF#refs/tags/v}
-          MAJOR=$(echo $VERSION | cut -d. -f1)
-          MINOR=$(echo $VERSION | cut -d. -f2)
-          PATCH=$(echo $VERSION | cut -d. -f3)
-          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
-          echo "MAJOR=$MAJOR" >> $GITHUB_OUTPUT
-          echo "MINOR=$MINOR" >> $GITHUB_OUTPUT
-          echo "PATCH=$PATCH" >> $GITHUB_OUTPUT
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v2
-
-      - name: Build and push
-        uses: docker/build-push-action@v4
-        with:
-          context: .
-          push: true
-          tags: |
-            ${{ env.DOCKER_REPO }}:latest
-            ${{ env.DOCKER_REPO }}:${{ steps.version_parts.outputs.VERSION }}
-            ${{ env.DOCKER_REPO }}:${{ steps.version_parts.outputs.MAJOR }}
-            ${{ env.DOCKER_REPO }}:${{ steps.version_parts.outputs.MAJOR }}.${{ steps.version_parts.outputs.MINOR }}
+          echo "$IMAGE_TAGS" | while IFS= read -r image; do
+            test -n "$image"
+            docker push "$image"
+          done

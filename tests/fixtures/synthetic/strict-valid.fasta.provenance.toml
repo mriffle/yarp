@@ -1,0 +1,19 @@
+fixture_id = "SYN-FASTA-TRYPSIN-001"
+source = "Manually designed for YARP; no external sequence source"
+license = "Repository license"
+author = "OpenAI Codex independent-oracle implementation"
+review_status = "requires-human-review"
+
+residue_purpose = """
+ACDE has no cleavage site. AKRPQK has an ordinary K cleavage followed by an
+RP proline exception. MKRK has consecutive K/R cleavage sites. GAUO* covers
+the two supported noncanonical residues and one stripped terminal stop.
+AKAAPK is the REG-PROLINE-001 boundary case AK|AAPK.
+"""
+normalization = "Only GAUO* changes; its normalized sequence is GAUO."
+coordinates = "All expected coordinates are zero-based and half-open."
+expected_target_decoy_properties = """
+Every corresponding decoy segment must retain length and residue multiset,
+preserve the ordered target segment lengths under redigestion, and differ when
+a legal distinct protected-block rearrangement exists.
+"""

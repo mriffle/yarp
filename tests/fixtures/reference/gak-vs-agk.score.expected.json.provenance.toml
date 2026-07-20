@@ -1,0 +1,16 @@
+fixture_id = "GOLD-SCORE-GAK-AGK-001"
+requirements = ["YARP-SCORE-003", "YARP-SCORE-004", "YARP-FIXTURE-005"]
+target = "GAK"
+candidate = "AGK"
+output_sha256 = "c5149f48b88036853a290ca45b055eee8452eeb4b4e1eac5d18fda32e6bfd3b4"
+tolerance_uda = 10000
+matching = "maximum-cardinality one-to-one occurrences within each ion series"
+author = "OpenAI Codex independent-oracle implementation"
+review_status = "requires-human-review"
+
+manual_derivation = """
+b2 matches b2 exactly at 129,065,854 µDa and y1 matches y1 exactly at
+147,112,804 µDa. GAK b1 versus AGK b1 and GAK y2 versus AGK y2 each differ by
+14,015,650 µDa, beyond tolerance. No b/y cross-series comparison is permitted.
+The total occurrence score is therefore 1 b + 1 y = 2.
+"""

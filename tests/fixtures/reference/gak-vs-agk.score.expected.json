@@ -1,0 +1,30 @@
+{
+  "candidate_peptide": "AGK",
+  "matches": {
+    "b": [
+      {
+        "candidate_mass_uda": 129065854,
+        "candidate_ordinal": 2,
+        "delta_uda": 0,
+        "target_mass_uda": 129065854,
+        "target_ordinal": 2
+      }
+    ],
+    "y": [
+      {
+        "candidate_mass_uda": 147112804,
+        "candidate_ordinal": 1,
+        "delta_uda": 0,
+        "target_mass_uda": 147112804,
+        "target_ordinal": 1
+      }
+    ]
+  },
+  "score": 2,
+  "series_scores": {
+    "b": 1,
+    "y": 1
+  },
+  "target_peptide": "GAK",
+  "tolerance_uda": 10000
+}

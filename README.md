@@ -1,69 +1,78 @@
-# YARP - Yet Another Rearranger of Peptides
+# YARP — Yet Another Rearranger of Peptides
 
-- YARP generates decoy sequences for a protein FASTA file. 
-- YARP is written in Rust and is fast, lightweight, and easy to use.
-- YARP can generate sequences using either pseudo-reverse or pseudo-shuffled sequences. That is, a protein sequence
-  is in silico digested into peptides, and those peptides are reversed or shuffled while keeping the terminal residue
-  fixed (e.g., n-terminal K or R for trypsin). Then those peptides are concatenated back together for the decoy protein
-  sequence.
+YARP is a Rust command-line program for deterministic, protease-aware
+target-decoy FASTA generation. It supports constrained pseudo-reverse and
+seeded pseudo-shuffle decoys while preserving each zero-missed-cleavage tryptic
+segment's length, residue composition, and cleavage boundaries.
 
-## Ways You Can Run YARP
-There are several ways to run YARP:
+The normative input, scoring, collision, and reproducibility contracts are in
+[`docs/behavior-spec.md`](docs/behavior-spec.md).
 
-### 1. Download and Run
-Download the [latest release](https://github.com/mriffle/yarp/releases) for your platform. Currently Windows, 
-Mac OS, and Linux are supported.
+## Install or build
 
-### 2. Run Using Docker
-YARP exists as a Docker image on Docker Hub. You can run with a command similar to the following to run
-the latest version:
+Download a staged binary from the GitHub releases page, or build the committed
+dependency graph with Rust 1.79:
 
-``docker run --rm --user $(id -u):$(id -g) -v `pwd`:`pwd`  -w `pwd` mriffle/yarp:latest yarp``
-
-## How to Run YARP
-YARP is a command line program. Run with no arguments to see the following help text:
-
-```
-Yet Another Rearranger of Peptides
-
-Usage: yarp [OPTIONS] --fasta-file <FILE>
-
-Options:
-      --fasta-file <FILE>            Input FASTA file
-      --decoy-method <DECOY_METHOD>  Decoy generation method [default: reverse] [possible values: shuffle, reverse]
-      --decoy-prefix <DECOY_PREFIX>  Prefix for decoy sequence headers [default: DECOY_]
-      --seed <SEED>                  Random seed for shuffling [default: 1337]
-      --protease <PROTEASE>          Protease for in silico digestion [default: trypsin] [possible values: trypsin]
-      --num-shuffles <NUM_SHUFFLES>  Number of shuffles to perform when using 'shuffle' method [default: 1]
-  -h, --help                         Print help
-  -V, --version                      Print version
-
+```sh
+cargo build --locked --release
 ```
 
-Note: If using ``--num-shuffles=X`` with ``X`` greater than 1, and if using ``--decoy-method=shuffle``, YARP will
-perform ``X`` shuffles of the peptide and choose the one least similar to the original peptide sequence. Similarity
-is based on the number of fragment ion masses in common with the unshuffled original sequence.
+## Run
 
-### Examples for running YARP
-Here are examples of how to run YARP for the platforms available on the
-[latest releases](https://github.com/mriffle/yarp/releases) page.
+Generate reverse decoys and redirect FASTA-only stdout:
 
-#### Windows Example:
-``yarp-windows-amd64.exe --fasta-file=c:\data\yeast.fasta >yeast_plus_decoys.fasta``
+```sh
+yarp --fasta-file proteins.fasta > proteins-with-decoys.fasta
+```
 
-#### Mac OS Example:
-``yarp-macos-amd64 --fasta-file=c:\data\yeast.fasta --decoy-prefix=YARP_ >yeast_plus_decoys.fasta``
+Generate deterministic shuffle decoys using 20 candidates per peptide:
 
-Note: this method overrides the default decoy string, changing it to "YARP_". All decoy protein
-entries in the FASTA will begin with "YARP_". The default is "DECOY_".
+```sh
+yarp --fasta-file proteins.fasta \
+  --decoy-method shuffle \
+  --num-shuffles 20 \
+  --seed 1337 > proteins-with-decoys.fasta
+```
 
-#### Linux Example:
-``yarp-linux-amd64 --fasta-file=c:\data\yeast.fasta --decoy-method=shuffle >yeast_plus_decoys.fasta``
+Diagnostics and collision counts go to stderr. Persistent logging is disabled
+unless an explicit writable path is requested:
 
-Note: this method overrides the default shuffle method.
+```sh
+yarp --fasta-file proteins.fasta --log-file yarp.log > output.fasta
+```
 
-#### Docker Example:
-``docker run --rm --user $(id -u):$(id -g) -v `pwd`:`pwd`  -w `pwd` mriffle/yarp:latest yarp --fasta-file=c:\data\yeast.fasta --decoy-method=shuffle --num-shuffles=20 --decoy-prefix=YARP_ >yeast_plus_decoys.fasta``
+Run the container as the current non-root user with read-only input:
 
-Note: this method performs 20 shuffles and chooses the one that is least similar to the starting peptide and uses
-"YARP_" as the decoy string.
+```sh
+docker run --rm --user "$(id -u):$(id -g)" \
+  --mount type=bind,src="$PWD",dst=/data,readonly \
+  mriffle/yarp:latest --fasta-file /data/proteins.fasta > output.fasta
+```
+
+The image entrypoint invokes `yarp`; an additional `yarp` command is not
+required.
+
+## Input contract
+
+- Input must be valid UTF-8 FASTA with unique, nonempty headers and sequences.
+- Accepted residues are uppercase canonical amino acids plus `U` and `O`.
+- Lowercase residues, ambiguity codes `B/J/X/Z`, whitespace, comments, and
+  malformed records fail explicitly.
+- One terminal `*` is accepted and removed; internal or repeated stops fail.
+- An input header already beginning with the selected decoy prefix is rejected.
+
+YARP writes each normalized target followed by its decoy. Check the process
+exit status before using redirected output: streaming I/O failures can leave a
+partial file.
+
+## Development verification
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets --all-features -- -D warnings -W clippy::pedantic
+cargo test --locked --all-targets
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+```
+
+Extended property, oracle, fuzz, mutation, coverage, benchmark, and release
+checks are documented in [`docs/testing.md`](docs/testing.md).

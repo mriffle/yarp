@@ -1,0 +1,19 @@
+fixture_id = "GOLD-IONS-UO-001"
+requirements = ["YARP-SCORE-001", "YARP-SCORE-002", "YARP-FIXTURE-005"]
+peptide = "UO"
+output_sha256 = "de8bf277a9064ea743ec087f756c3c5a3eca710715adb1bf35ba30cd507e8aba"
+mass_unit = "microdalton"
+proton_uda = 1007276
+water_uda = 18010565
+tolerance_uda = 10000
+author = "OpenAI Codex independent-oracle implementation"
+review_status = "requires-human-review"
+
+manual_derivation = """
+Residues: U=150,953,633 and O=237,147,727 µDa.
+b1 = U + proton = 151,960,909.
+y1 = O + water + proton = 256,165,568.
+The full UO precursor is excluded.
+"""
+mass_source = "Unimod monoisotopic elemental values; integer table fixed by YARP-SCORE-002"
+mass_source_url = "https://www.unimod.org/masses.html"

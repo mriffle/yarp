@@ -1,0 +1,29 @@
+fixture_id = "REF-TRYPSIN-P62805-001"
+input = "uniprot-p62805.fasta"
+input_sha256 = "8e4f0011041e1f25a804423e25ddf38014fe33cfa674cf8040cd9839cd37009c"
+raw_output_sha256 = "cae8f8bad12a6235dec244516b22a0d85e7f7e6bdbf92efcc5920f914fdcf490"
+requirements = ["YARP-PROT-001", "YARP-FIXTURE-003", "YARP-FIXTURE-004"]
+independent_tool = "tools/reference_oracle.py"
+independent_tool_version = "1"
+transformation_script_sha256 = "0d8eadae8f8bcd59dc2a638db766cc6f85bd787fb6fb58e7d5878ccb50e79898"
+runtime = "CPython 3.10.12 standard library"
+runtime_binary_sha256 = "d6bca2b84e73c7775a0dd5e6a76899cfe4ee62863d7c8f88513811d1fda23f49"
+environment = "Local CPython stdlib oracle; no container image"
+command = "python3 tools/reference_oracle.py digest tests/fixtures/reference/uniprot-p62805.fasta"
+enzyme = "Trypsin; cleave after K/R unless followed by P"
+specificity = "fully specific"
+missed_cleavages = 0
+minimum_length = 1
+maximum_length = "unbounded"
+coordinate_system = "zero-based-half-open"
+transformation = "None; TSV is the raw oracle output"
+author = "OpenAI Codex independent-oracle implementation"
+review_status = "requires-human-review-and-OpenMS-differential"
+
+manual_review_notes = """
+The 25 rows are contiguous from [0,4) through [96,103), have total length 103,
+and concatenate to the committed protein sequence. Every nonfinal row ends in
+K/R. The internal K-P in DNIQGITKPAIR is not cut. No listed cleavage K/R is
+followed by P. An OpenMS ProteaseDigestion comparison remains a separate review
+gate and is not falsely claimed by this Python-oracle result.
+"""

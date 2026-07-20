@@ -1,0 +1,13 @@
+fixture_id = "GOLD-PERMUTE-RPAK-001"
+requirements = ["YARP-PROT-002", "YARP-PROT-003", "YARP-DECOY-002", "YARP-FIXTURE-002"]
+peptide = "RPAK"
+output_sha256 = "befe2aa9b3be57739ee7fba22584e2429c79e8b0b81c6b0aba7ba329e8ed447b"
+boundary_before = false
+author = "OpenAI Codex independent-oracle implementation"
+review_status = "requires-human-review"
+
+manual_derivation = """
+The movable blocks are [RP, A]; RP is indivisible. Terminal K is fixed because
+it is the segment's cleavage terminus. The two block orders produce ARPK and
+RPAK. Both redigest as one segment, so a legal distinct rearrangement exists.
+"""

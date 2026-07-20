@@ -1,0 +1,270 @@
+schema_version = 1
+checksum_algorithm = "SHA-256"
+coordinate_system = "zero-based-half-open"
+review_policy = "Entries marked unreviewed require independent human review before release qualification."
+
+[[fixture]]
+id = "SYN-FASTA-TRYPSIN-001"
+path = "synthetic/strict-valid.fasta"
+sha256 = "c5031d21884c908635f504f0c0fbfda239f28f52569c78366b954f5399fc8d9f"
+kind = "synthetic"
+requirements = ["YARP-FASTA-001", "YARP-FASTA-002", "YARP-FASTA-003", "YARP-PROT-001", "YARP-FIXTURE-002"]
+regressions = ["REG-PROLINE-001"]
+purpose = "Exercise ordinary/proline/consecutive tryptic sites, U/O, and terminal-stop normalization"
+derivation = "Residue purposes and hand-enumerated coordinates are in the paired provenance sidecars"
+expected_result = "Five normalized records and the peptide rows in reference/strict-valid.digest.expected.tsv"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "SYN-FASTA-BLANK-001"
+path = "synthetic/blank-lines-valid.fasta"
+sha256 = "bac8ae3ab66cc1ee0cc94f69824f3dd8d5b4fb46e8478c57a9445355e913f4f9"
+kind = "synthetic"
+requirements = ["YARP-FASTA-001"]
+regressions = []
+purpose = "Pin the approved ignored-blank-line policy"
+derivation = "Hand-written FASTA with blank lines before, within, and after its record"
+expected_result = "One record named blank_lines_ignored with sequence ACDE"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "BAD-FASTA-DUPLICATE-001"
+path = "synthetic/invalid-duplicate-header.fasta"
+sha256 = "2b9752c320a8a9f48998066fb5c4b01f3e0d549c0572f6ab16b462bc07b15090"
+kind = "malformed"
+requirements = ["YARP-FASTA-004", "YARP-FASTA-005"]
+regressions = []
+purpose = "Reject two records with the same exact header"
+derivation = "Hand-written minimal duplicate-header case"
+expected_result = "Validation error identifying duplicate header duplicate"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "BAD-FASTA-STOP-001"
+path = "synthetic/invalid-internal-stop.fasta"
+sha256 = "f0e4542725fdd5ae1a0d26139ce8e42d88224bbe656deef44860228f59dd9e55"
+kind = "malformed"
+requirements = ["YARP-FASTA-003", "YARP-FASTA-005"]
+regressions = []
+purpose = "Reject an internal stop marker"
+derivation = "Hand-written minimal internal-stop case"
+expected_result = "Validation error for * at zero-based residue offset 2"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "BAD-FASTA-LOWER-001"
+path = "synthetic/invalid-lowercase.fasta"
+sha256 = "341f8ea900295c4165d1609bc0345dd77d928262981869295d9d9eb373a106ee"
+kind = "malformed"
+requirements = ["YARP-FASTA-002", "YARP-FASTA-005"]
+regressions = ["REG-MASS-001"]
+purpose = "Reject lowercase rather than silently assigning a mass"
+derivation = "Hand-written sequence with lowercase d at offset 2"
+expected_result = "Validation error for unsupported residue d at zero-based offset 2"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "BAD-FASTA-STOP-002"
+path = "synthetic/invalid-multiple-terminal-stops.fasta"
+sha256 = "c334d79e8e22af01acb4fcfcbc60aca03101df5505e5858a9b5413af53a02813"
+kind = "malformed"
+requirements = ["YARP-FASTA-003", "YARP-FASTA-005"]
+regressions = []
+purpose = "Reject repeated terminal stop markers"
+derivation = "Hand-written sequence ending in two stop markers"
+expected_result = "Validation error after stripping one terminal * because one unsupported * remains"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "BAD-FASTA-PREFIX-001"
+path = "synthetic/invalid-prefixed-header.fasta"
+sha256 = "5701a806904128aca00bd751cc5283ae2c9e05cad67524ba54c8252822f8c06f"
+kind = "malformed"
+requirements = ["YARP-FASTA-004", "YARP-FASTA-005"]
+regressions = []
+purpose = "Reject input already carrying the default decoy prefix"
+derivation = "Hand-written single record whose header starts DECOY_"
+expected_result = "Validation error identifying the already-prefixed header"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "BAD-FASTA-LEADING-SEQUENCE-001"
+path = "synthetic/invalid-sequence-before-header.fasta"
+sha256 = "b6dec39e662816eb36ab2a572a9f7b49dd4251ef02a670038f70676a7e3753af"
+kind = "malformed"
+requirements = ["YARP-FASTA-001", "YARP-FASTA-005"]
+regressions = ["REG-FASTA-001"]
+purpose = "Reject sequence text before the first header"
+derivation = "Hand-written leading sequence followed by an otherwise valid record"
+expected_result = "Validation error at FASTA line 1 before any record is emitted"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "REF-UNIPROT-P62805-001"
+path = "reference/uniprot-p62805.fasta"
+sha256 = "8e4f0011041e1f25a804423e25ddf38014fe33cfa674cf8040cd9839cd37009c"
+kind = "reference"
+requirements = ["YARP-FIXTURE-003", "YARP-PROT-001"]
+regressions = []
+purpose = "Small real reviewed protein with dense tryptic sites and an internal KP exception"
+derivation = "Verbatim UniSave FASTA for UniProtKB P62805 entry version 228; full source metadata is in its sidecar"
+expected_result = "One 103-residue Histone H4 record"
+author = "UniProt Consortium"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "GOLD-TRYPSIN-001"
+path = "reference/strict-valid.digest.expected.tsv"
+sha256 = "c55bf47e77b54fee66c7ead5a12eee325df2fb7d52dd93f46ae73fde8c7ed20a"
+kind = "golden"
+requirements = ["YARP-FASTA-003", "YARP-PROT-001", "YARP-FIXTURE-002"]
+regressions = ["REG-PROLINE-001"]
+purpose = "Provide manually enumerated synthetic digestion sequences and coordinates"
+derivation = "Hand enumeration documented row by row in the paired provenance sidecar"
+expected_result = "Exact TSV emitted by the independent digest command"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "GOLD-REPORT-001"
+path = "reference/strict-valid.report.expected.json"
+sha256 = "afe2f752e1e4a8c816797c52641e968afdb4422ee2c00efac94588735857e261"
+kind = "golden"
+requirements = ["YARP-FASTA-001", "YARP-FASTA-003", "YARP-PROT-001", "YARP-FIXTURE-006"]
+regressions = ["REG-PROLINE-001"]
+purpose = "Pin the canonical differential-report schema and normalized synthetic records"
+derivation = "Canonical JSON serialization of the independently checked synthetic records"
+expected_result = "Exact JSON emitted by reference_oracle.py report"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "REF-TRYPSIN-P62805-001"
+path = "reference/uniprot-p62805.digest.expected.tsv"
+sha256 = "cae8f8bad12a6235dec244516b22a0d85e7f7e6bdbf92efcc5920f914fdcf490"
+kind = "reference"
+requirements = ["YARP-PROT-001", "YARP-FIXTURE-003", "YARP-FIXTURE-004"]
+regressions = []
+purpose = "Provide independent real-protein tryptic peptide sequences and coordinates"
+derivation = "Python stdlib reference oracle plus the explicit manual consistency checks in its sidecar"
+expected_result = "Twenty-five contiguous peptides covering all 103 residues"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "GOLD-RESIDUE-MASSES-001"
+path = "reference/residue-masses.expected.tsv"
+sha256 = "9e51373e0966a1824d2107b73f6829ac2adb501bcab0161ed5fcda4c194e8c52"
+kind = "golden"
+requirements = ["YARP-SCORE-002", "YARP-FIXTURE-005"]
+regressions = ["REG-MASS-001"]
+purpose = "Pin the complete supported monoisotopic residue mass table in integer units"
+derivation = "Elemental-composition values rounded once to microdaltons and transcribed independently of Rust"
+expected_result = "Exactly 22 residue rows; canonical residues plus U/O and no fallback entries"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "GOLD-IONS-GAK-001"
+path = "reference/gak.ions.expected.tsv"
+sha256 = "63d7c231806d761938803ec7091302f0c7391ff59628df704ca99fd5be30d18d"
+kind = "golden"
+requirements = ["YARP-SCORE-001", "YARP-SCORE-002", "YARP-FIXTURE-005"]
+regressions = ["REG-MASS-002"]
+purpose = "Pin separately typed microdalton b/y ions for the nominal-collision peptide GAK"
+derivation = "Four manual integer sums documented in the paired provenance sidecar"
+expected_result = "Two b and two y occurrence rows with exact integer masses"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "GOLD-IONS-UO-001"
+path = "reference/uo.ions.expected.tsv"
+sha256 = "de8bf277a9064ea743ec087f756c3c5a3eca710715adb1bf35ba30cd507e8aba"
+kind = "golden"
+requirements = ["YARP-SCORE-001", "YARP-SCORE-002", "YARP-FIXTURE-005"]
+regressions = []
+purpose = "Pin fragment masses for the two supported noncanonical residues"
+derivation = "Two manual integer sums documented in the paired provenance sidecar"
+expected_result = "One b1 and one y1 occurrence row with exact integer masses"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "GOLD-SCORE-GAK-AGK-001"
+path = "reference/gak-vs-agk.score.expected.json"
+sha256 = "c5149f48b88036853a290ca45b055eee8452eeb4b4e1eac5d18fda32e6bfd3b4"
+kind = "golden"
+requirements = ["YARP-SCORE-003", "YARP-SCORE-004", "YARP-FIXTURE-005"]
+regressions = ["REG-MASS-002"]
+purpose = "Pin occurrence-aware series-specific scoring for a short shuffled pair"
+derivation = "Manual comparison finds only exact b2/b2 and y1/y1 matches"
+expected_result = "Total score 2 with one match in each series"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "GOLD-SCORE-CROSS-SERIES-001"
+path = "reference/aam-vs-gya.cross-series.expected.json"
+sha256 = "512e07669dd9eb5cb0f59cc363607955d7a45bf989fb4ac5263ee5f17523d41a"
+kind = "golden"
+requirements = ["YARP-SCORE-001", "YARP-SCORE-003", "YARP-FIXTURE-005"]
+regressions = ["REG-MASS-003"]
+purpose = "Prove a within-tolerance y-to-b coincidence does not score across series"
+derivation = "Manual mass arithmetic in the paired sidecar gives a 3,371 microdalton cross-series difference"
+expected_result = "Score zero because no same-series occurrence is within tolerance"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "GOLD-PERMUTE-RPAK-001"
+path = "reference/rpak.permutations.expected.json"
+sha256 = "befe2aa9b3be57739ee7fba22584e2429c79e8b0b81c6b0aba7ba329e8ed447b"
+kind = "golden"
+requirements = ["YARP-PROT-002", "YARP-PROT-003", "YARP-DECOY-002", "YARP-FIXTURE-002"]
+regressions = ["REG-PROLINE-002"]
+purpose = "Enumerate a short peptide with a protected RP block and a legal distinct arrangement"
+derivation = "Manual permutation of blocks [RP,A] with fixed terminal K"
+expected_result = "Exactly ARPK and RPAK; distinct_candidate_exists is true"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"
+
+[[fixture]]
+id = "GOLD-PERMUTE-RPK-001"
+path = "reference/rpk.permutations.expected.json"
+sha256 = "7b8514ac5b0ce710cfacc3625c71b5ebb3b23178e761a1d8cbc8936fdeff9c03"
+kind = "golden"
+requirements = ["YARP-PROT-002", "YARP-PROT-003", "YARP-DECOY-002", "YARP-FIXTURE-002"]
+regressions = ["REG-COLLISION-001", "REG-COLLISION-002"]
+purpose = "Enumerate a protected-pair peptide with no legal distinct block arrangement"
+derivation = "Manual enumeration: protected RP is the sole movable block and K remains terminal"
+expected_result = "Only RPK; distinct_candidate_exists is false"
+author = "OpenAI Codex independent-oracle implementation"
+reviewer = "unreviewed"
+review_date = "unreviewed"

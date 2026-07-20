@@ -1,0 +1,18 @@
+fixture_id = "GOLD-SCORE-CROSS-SERIES-001"
+requirements = ["YARP-SCORE-001", "YARP-SCORE-003", "YARP-FIXTURE-005"]
+regressions = ["REG-MASS-003"]
+target = "AAM"
+candidate = "GYA"
+output_sha256 = "512e07669dd9eb5cb0f59cc363607955d7a45bf989fb4ac5263ee5f17523d41a"
+tolerance_uda = 10000
+matching = "maximum-cardinality one-to-one occurrences within each ion series"
+author = "OpenAI Codex independent-oracle implementation"
+review_status = "requires-human-review"
+
+manual_derivation = """
+Target AAM y2 = A + M + water + proton = 71,037,114 + 131,040,485 +
+18,010,565 + 1,007,276 = 221,095,440 µDa. Candidate GYA b2 = G + Y +
+proton = 57,021,464 + 163,063,329 + 1,007,276 = 221,092,069 µDa.
+Their difference is 3,371 µDa, inside the inclusive 10,000 µDa tolerance,
+but y2 cannot match b2. No same-series pair is within tolerance, so score is 0.
+"""

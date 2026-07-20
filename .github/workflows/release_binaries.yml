@@ -1,80 +1,189 @@
-name: Multi-Platform Build and Release
+name: Release native binaries
 
 on:
-  release:
-    types: [created]
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
-  PROGRAM_NAME: yarp
+  RUST_BACKTRACE: 1
+  CARGO_AUDIT_VERSION: 0.22.2
+  CARGO_DENY_VERSION: 0.20.2
 
 jobs:
-  build-and-release:
-    name: Build and Release for ${{ matrix.os }}
+  build:
+    name: Build ${{ matrix.asset_name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            artifact_name: yarp
+          - os: ubuntu-22.04
+            binary: target/release/yarp
             asset_name: yarp-linux-amd64
-          - os: windows-latest
-            artifact_name: yarp.exe
-            asset_name: yarp-windows-amd64.exe
-          - os: macos-latest
-            artifact_name: yarp
+          - os: macos-15-intel
+            binary: target/release/yarp
             asset_name: yarp-macos-amd64
-
+          - os: windows-2022
+            binary: target/release/yarp.exe
+            asset_name: yarp-windows-amd64.exe
     steps:
-      - uses: actions/checkout@v3
+      - name: Check out tagged source
+        uses: actions/checkout@v6
 
-      - name: Set up Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          profile: minimal
-          toolchain: stable
-          override: true
-
-      - name: Build
-        uses: actions-rs/cargo@v1
-        with:
-          command: build
-          args: --release
-
-      - name: Rename binary
-        run: |
-          if [ "${{ matrix.os }}" == "windows-latest" ]; then
-            mv target/release/${{ env.PROGRAM_NAME }}.exe ${{ matrix.artifact_name }}
-          else
-            mv target/release/${{ env.PROGRAM_NAME }} ${{ matrix.artifact_name }}
-          fi
+      - name: Verify tag matches package version
         shell: bash
+        run: sh scripts/verify_release_version.sh "$GITHUB_REF_NAME"
 
-      - name: Upload Release Asset
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-        with:
-          upload_url: ${{ github.event.release.upload_url }}
-          asset_path: ./${{ matrix.artifact_name }}
-          asset_name: ${{ matrix.asset_name }}
-          asset_content_type: application/octet-stream
+      - name: Build release binary from lockfile
+        run: cargo build --locked --release
 
-      - name: Generate SHA-256
-        run: |
-          if [ "${{ matrix.os }}" == "windows-latest" ]; then
-            certutil -hashfile ${{ matrix.artifact_name }} SHA256 | grep -E [A-Fa-f0-9]{64} > ${{ matrix.asset_name }}.sha256
-          else
-            shasum -a 256 ${{ matrix.artifact_name }} | cut -d ' ' -f 1 > ${{ matrix.asset_name }}.sha256
-          fi
+      - name: Verify binary version
         shell: bash
+        run: sh scripts/verify_release_version.sh "$GITHUB_REF_NAME" "${{ matrix.binary }}"
 
-      - name: Upload SHA-256 checksum
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+      - name: Smoke-test staged binary
+        shell: bash
+        run: sh scripts/native_smoke.sh "${{ matrix.binary }}" target/smoke/seeded-output.fasta
+
+      - name: Stage binary and checksum
+        shell: bash
+        run: sh scripts/package_release.sh "${{ matrix.binary }}" "${{ matrix.asset_name }}" target/package
+
+      - name: Upload staged release asset
+        uses: actions/upload-artifact@v7
         with:
-          upload_url: ${{ github.event.release.upload_url }}
-          asset_path: ./${{ matrix.asset_name }}.sha256
-          asset_name: ${{ matrix.asset_name }}.sha256
-          asset_content_type: text/plain
+          name: release-${{ matrix.asset_name }}
+          path: target/package
+          if-no-files-found: error
+          retention-days: 30
+
+  qualify:
+    name: Release qualification
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v6
+
+      - name: Download staged binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-yarp-*
+          path: target/staged
+
+      - name: Verify every checksum
+        run: sh scripts/verify_checksums.sh target/staged
+
+      - name: Smoke-test downloaded Linux artifact
+        run: |
+          chmod 0755 target/staged/release-yarp-linux-amd64/yarp-linux-amd64
+          sh scripts/verify_release_version.sh "$GITHUB_REF_NAME" target/staged/release-yarp-linux-amd64/yarp-linux-amd64
+          sh scripts/native_smoke.sh target/staged/release-yarp-linux-amd64/yarp-linux-amd64 target/release-smoke/seeded-output.fasta
+
+      - name: Run release-mode test suite
+        run: cargo test --locked --release --all-targets --all-features
+
+      - name: Build and smoke-test release container packaging
+        run: |
+          version=$(sh scripts/verify_release_version.sh "$GITHUB_REF_NAME")
+          image="yarp-release-qualification:$version"
+          docker build \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --build-arg VERSION="$version" \
+            --tag "$image" \
+            .
+          label=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$image")
+          test "$label" = "$version"
+          sh scripts/docker_smoke.sh "$image" target/staged/release-yarp-linux-amd64/yarp-linux-amd64
+          mkdir -p target/release-reports
+          image_id=$(docker inspect --format '{{ .Id }}' "$image")
+          echo "image=$image" > target/release-reports/container-smoke.txt
+          echo "image_id=$image_id" >> target/release-reports/container-smoke.txt
+          echo "non_root_read_only_input_smoke=passed" >> target/release-reports/container-smoke.txt
+
+      - name: Run differential reference validation
+        run: sh scripts/run_reference_validation.sh
+
+      - name: Run pinned OpenMS differential validation
+        run: sh scripts/run_openms_validation.sh
+
+      - name: Generate scientific validation report
+        run: sh scripts/scientific_quality_report.sh target/release-reports/scientific-validation.json
+
+      - name: Record dependency graph
+        run: cargo tree --locked --all-features > target/release-reports/dependency-tree.txt
+
+      - name: Audit release dependencies
+        run: |
+          cargo +stable install --locked --version "$CARGO_AUDIT_VERSION" cargo-audit
+          cargo +stable install --locked --version "$CARGO_DENY_VERSION" cargo-deny
+          cargo audit | tee target/release-reports/cargo-audit.txt
+          cargo deny --locked --all-features check licenses bans sources 2>&1 | tee target/release-reports/cargo-deny.txt
+
+      - name: Run release benchmarks
+        run: |
+          cargo bench --locked --all-features -- --noplot
+          tar -czf target/release-reports/criterion-reports.tar.gz -C target/criterion .
+
+      - name: Measure release peak memory
+        run: sh scripts/measure_peak_memory.sh target/release-reports/peak-memory.tsv
+
+      - name: Record release provenance
+        run: |
+          mkdir -p target/release-reports
+          cp Cargo.lock target/release-reports/Cargo.lock
+          rustc -vV > target/release-reports/rustc-version.txt
+          cargo -vV > target/release-reports/cargo-version.txt
+          git rev-parse HEAD > target/release-reports/source-revision.txt
+          sha256sum Cargo.lock > target/release-reports/Cargo.lock.sha256
+
+      - name: Archive qualification evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-qualification
+          path: target/release-reports
+          if-no-files-found: error
+          retention-days: 90
+
+  publish:
+    name: Publish qualified GitHub release
+    needs: qualify
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download qualified binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-yarp-*
+          path: target/staged
+
+      - name: Download qualification evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: release-qualification
+          path: target/qualification
+
+      - name: Publish release and qualified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            target/staged/release-yarp-*/* \
+            target/qualification/* \
+            --verify-tag \
+            --generate-notes \
+            --title "YARP ${GITHUB_REF_NAME#v}"

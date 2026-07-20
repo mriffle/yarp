@@ -1,0 +1,18 @@
+fixture_id = "REF-UNIPROT-P62805-001"
+source_database = "UniProtKB/Swiss-Prot"
+source_release = "2026_02"
+source_release_date = "2026-06-10"
+accessions = ["P62805"]
+retrieval_date = "2026-07-19"
+retrieval_command = "curl -fsSL 'https://rest.uniprot.org/unisave/P62805?format=fasta&versions=228'"
+immutable_source = "https://rest.uniprot.org/unisave/P62805?format=fasta&versions=228"
+license = "Creative Commons Attribution 4.0 International (CC BY 4.0)"
+attribution = "UniProt Consortium, UniProtKB entry P62805 (H4_HUMAN)"
+license_url = "https://www.uniprot.org/help/license"
+sequence_version = 2
+entry_version = 228
+original_sha256 = "8e4f0011041e1f25a804423e25ddf38014fe33cfa674cf8040cd9839cd37009c"
+transformations = ["None; committed REST FASTA response body verbatim"]
+committed_sha256 = "8e4f0011041e1f25a804423e25ddf38014fe33cfa674cf8040cd9839cd37009c"
+author = "UniProt Consortium"
+review_status = "requires-human-review"

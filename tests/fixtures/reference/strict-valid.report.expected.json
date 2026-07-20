@@ -1,0 +1,115 @@
+{
+  "contract": {
+    "alphabet": "ACDEFGHIKLMNPQRSTVWYUO",
+    "coordinates": "zero-based-half-open",
+    "fragment_matching": "one-to-one occurrences within series",
+    "fragment_series": [
+      "b+H+",
+      "y+H2O+H+"
+    ],
+    "fragment_tolerance_uda": 10000,
+    "fragment_version": "fragment-v1",
+    "mass_unit": "microdalton",
+    "missed_cleavages": 0,
+    "protease": "trypsin; cleave after K/R unless followed by P"
+  },
+  "input_sha256": "c5031d21884c908635f504f0c0fbfda239f28f52569c78366b954f5399fc8d9f",
+  "oracle_version": "1",
+  "records": [
+    {
+      "header": "no_cleavage description preserved",
+      "identifier": "no_cleavage",
+      "peptides": [
+        {
+          "end": 4,
+          "index": 0,
+          "sequence": "ACDE",
+          "start": 0
+        }
+      ],
+      "record_index": 0,
+      "sequence": "ACDE"
+    },
+    {
+      "header": "trypsin_proline",
+      "identifier": "trypsin_proline",
+      "peptides": [
+        {
+          "end": 2,
+          "index": 0,
+          "sequence": "AK",
+          "start": 0
+        },
+        {
+          "end": 6,
+          "index": 1,
+          "sequence": "RPQK",
+          "start": 2
+        }
+      ],
+      "record_index": 1,
+      "sequence": "AKRPQK"
+    },
+    {
+      "header": "consecutive_sites",
+      "identifier": "consecutive_sites",
+      "peptides": [
+        {
+          "end": 2,
+          "index": 0,
+          "sequence": "MK",
+          "start": 0
+        },
+        {
+          "end": 3,
+          "index": 1,
+          "sequence": "R",
+          "start": 2
+        },
+        {
+          "end": 4,
+          "index": 2,
+          "sequence": "K",
+          "start": 3
+        }
+      ],
+      "record_index": 2,
+      "sequence": "MKRK"
+    },
+    {
+      "header": "terminal_stop_uo",
+      "identifier": "terminal_stop_uo",
+      "peptides": [
+        {
+          "end": 4,
+          "index": 0,
+          "sequence": "GAUO",
+          "start": 0
+        }
+      ],
+      "record_index": 3,
+      "sequence": "GAUO"
+    },
+    {
+      "header": "proline_regression",
+      "identifier": "proline_regression",
+      "peptides": [
+        {
+          "end": 2,
+          "index": 0,
+          "sequence": "AK",
+          "start": 0
+        },
+        {
+          "end": 6,
+          "index": 1,
+          "sequence": "AAPK",
+          "start": 2
+        }
+      ],
+      "record_index": 4,
+      "sequence": "AKAAPK"
+    }
+  ],
+  "schema_version": "1"
+}

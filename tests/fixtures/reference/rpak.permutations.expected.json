@@ -1,0 +1,11 @@
+{
+  "boundary_before": false,
+  "candidate_count": 2,
+  "candidates": [
+    "ARPK",
+    "RPAK"
+  ],
+  "distinct_candidate_exists": true,
+  "fixed_terminal_cleavage": true,
+  "peptide": "RPAK"
+}

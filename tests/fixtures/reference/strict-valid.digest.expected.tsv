@@ -1,0 +1,10 @@
+record_index	identifier	peptide_index	start	end	peptide
+0	no_cleavage	0	0	4	ACDE
+1	trypsin_proline	0	0	2	AK
+1	trypsin_proline	1	2	6	RPQK
+2	consecutive_sites	0	0	2	MK
+2	consecutive_sites	1	2	3	R
+2	consecutive_sites	2	3	4	K
+3	terminal_stop_uo	0	0	4	GAUO
+4	proline_regression	0	0	2	AK
+4	proline_regression	1	2	6	AAPK

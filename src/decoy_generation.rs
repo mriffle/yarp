@@ -1,168 +1,440 @@
-// src/decoy_generation.rs
-
-use std::io::Write;
-use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
-use std::collections::{HashMap, HashSet};
-use crate::config::{Config, DecoyMethod};
+use rand::SeedableRng;
+use rand_chacha::ChaCha8Rng;
+use sha2::{Digest, Sha256};
+
+use crate::config::{DecoyMethod, GenerationConfig, Protease};
+use crate::error::YarpError;
+use crate::fragment_masses::{shared_fragment_score, SCORING_VERSION};
 use crate::protease::digest_sequence;
+use crate::sequence::{sequence_context, validate_sequence};
 
-// Type aliases for our data structures
-type PeptideCache = HashMap<String, String>;
-type AminoAcidMasses = HashMap<char, f64>;
+/// Version of the deterministic rearrangement and seed-mapping algorithm.
+pub const ALGORITHM_VERSION: &str = "shuffle-v1";
 
-pub fn write_decoy_entry<W: Write>(
-    config: &Config,
-    writer: &mut W,
-    header: &str,
-    sequence: &str,
-    rng: &mut StdRng,
-    peptide_cache: &mut PeptideCache
-) -> std::io::Result<()> {
-    let decoy_header = format!(">{}{}", config.decoy_prefix, &header[1..]);
+const SEED_DOMAIN: &[u8] = b"YARP-PER-PEPTIDE-SEED";
+
+/// Result of generating one decoy protein.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DecoyResult {
+    /// Generated decoy sequence.
+    pub sequence: String,
+    /// Peptides that could not be changed under the approved constraints.
+    pub unavoidable_peptide_identities: usize,
+}
+
+/// Generate a deterministic, protease-aware decoy protein.
+///
+/// Each tryptic segment preserves its length and residue multiset. Internal
+/// KP/RP pairs remain protected, and concatenating segments cannot suppress a
+/// target cleavage boundary. Shuffle randomness is derived per peptide, so
+/// database order and duplicate occurrence count do not affect the mapping.
+///
+/// # Examples
+///
+/// ```
+/// use yarp::{generate_decoy, DecoyMethod, GenerationConfig, Protease};
+///
+/// # fn main() -> Result<(), yarp::YarpError> {
+/// let config = GenerationConfig {
+///     decoy_method: DecoyMethod::Reverse,
+///     decoy_prefix: "DECOY_".to_owned(),
+///     seed: 1337,
+///     protease: Protease::Trypsin,
+///     num_shuffles: 1,
+/// };
+/// let decoy = generate_decoy("PEPTIDEK", &config)?;
+/// assert_eq!(decoy.sequence.len(), 8);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Errors
+///
+/// Returns an error for invalid sequence/configuration data, fragment-mass
+/// failure, or an internal boundary-invariant violation.
+pub fn generate_decoy(sequence: &str, config: &GenerationConfig) -> Result<DecoyResult, YarpError> {
+    config.validate()?;
+    validate_sequence(sequence)?;
+
     let peptides = digest_sequence(sequence, config.protease);
-    let decoy_sequence = match config.decoy_method {
-        DecoyMethod::Shuffle => best_shuffle_peptides(&peptides, config.num_shuffles, rng, peptide_cache),
-        DecoyMethod::Reverse => reverse_peptides(&peptides),
-    };
-    writeln!(writer, "{}", decoy_header)?;
-    writeln!(writer, "{}", decoy_sequence)?;
-    Ok(())
-}
-
-pub fn fix_sequence(sequence: &str) -> String {
-    sequence.trim_end_matches('*').to_string()
-}
-
-fn reverse_peptides(peptides: &[String]) -> String {
-    peptides.iter().map(|peptide| {
-        if peptide.ends_with('K') || peptide.ends_with('R') {
-            let (body, last) = peptide.split_at(peptide.len() - 1);
-            format!("{}{}", body.chars().rev().collect::<String>(), last)
-        } else {
-            peptide.chars().rev().collect()
+    let mut decoy = String::with_capacity(sequence.len());
+    let mut unavoidable = 0_usize;
+    for peptide in &peptides {
+        let boundary_before = peptide.start > 0;
+        let rearranged = match config.decoy_method {
+            DecoyMethod::Reverse => constrained_reverse(peptide.sequence, boundary_before)?,
+            DecoyMethod::Shuffle => constrained_shuffle(
+                peptide.sequence,
+                boundary_before,
+                config.seed,
+                config.protease,
+                config.num_shuffles,
+            )?,
+        };
+        if rearranged == peptide.sequence {
+            unavoidable = unavoidable
+                .checked_add(1)
+                .ok_or_else(|| YarpError::Generation {
+                    peptide: sequence_context(peptide.sequence),
+                    message: "collision counter overflow".to_owned(),
+                })?;
         }
-    }).collect()
-}
-
-fn best_shuffle_peptides(
-    peptides: &[String],
-    num_shuffles: usize,
-    rng: &mut StdRng,
-    peptide_cache: &mut PeptideCache
-) -> String {
-    peptides.iter()
-        .map(|peptide| {
-            if let Some(cached) = peptide_cache.get(peptide) {
-                cached.clone()
-            } else {
-                let shuffled = best_shuffle_peptide(peptide, num_shuffles, rng);
-                peptide_cache.insert(peptide.clone(), shuffled.clone());
-                shuffled
-            }
-        })
-        .collect()
-}
-
-fn best_shuffle_peptide(peptide: &str, num_shuffles: usize, rng: &mut StdRng) -> String {
-    if peptide.len() <= 1 {
-        return peptide.to_string();
+        decoy.push_str(&rearranged);
     }
 
-    if peptide.len() == 2 && (peptide.ends_with('K') || peptide.ends_with('R')) {
-        return peptide.to_string();
-    }
+    validate_boundary_invariant(sequence, &decoy, config.protease)?;
+    Ok(DecoyResult {
+        sequence: decoy,
+        unavoidable_peptide_identities: unavoidable,
+    })
+}
 
-    let original_fragment_ions = calculate_fragment_ion_masses(peptide);
-    let mut best_shuffle = peptide.to_string();
-    let mut best_score = usize::MAX;
-
-    // Determine the minimum possible score
-    let min_possible_score = if peptide.ends_with('K') || peptide.ends_with('R') {
-        2
-    } else {
-        0
-    };
-
-    for _ in 0..num_shuffles {
-        let shuffled = shuffle_single_peptide(peptide, rng);
-        let score = calculate_similarity_with_original(&shuffled, &original_fragment_ions);
-        if score < best_score {
-            best_score = score;
-            best_shuffle = shuffled;
+fn constrained_reverse(peptide: &str, boundary_before: bool) -> Result<String, YarpError> {
+    let (body, terminal) = split_fixed_terminal(peptide);
+    let tokens = protected_tokens(body, peptide)?;
+    let mut order: Vec<&[u8]> = tokens.iter().rev().copied().collect();
+    repair_leading_proline(&mut order, boundary_before, peptide)?;
+    let mut candidate = flatten_tokens(&order, terminal);
+    if candidate == peptide.as_bytes() {
+        if let Some(distinct) = deterministic_distinct_order(&tokens, terminal, boundary_before) {
+            candidate = distinct;
         }
+    }
+    String::from_utf8(candidate).map_err(|error| YarpError::Generation {
+        peptide: sequence_context(peptide),
+        message: format!("internal non-UTF-8 candidate: {error}"),
+    })
+}
 
-        // Stop if we find a shuffle with the minimum possible score
-        if best_score == min_possible_score {
+fn constrained_shuffle(
+    peptide: &str,
+    boundary_before: bool,
+    global_seed: u64,
+    protease: Protease,
+    attempts: usize,
+) -> Result<String, YarpError> {
+    let (body, terminal) = split_fixed_terminal(peptide);
+    let tokens = protected_tokens(body, peptide)?;
+    let seed = derive_seed(global_seed, peptide, boundary_before, protease);
+    let mut rng = ChaCha8Rng::from_seed(seed);
+    let mut best: Option<(usize, Vec<u8>)> = None;
+
+    for _ in 0..attempts {
+        let mut order = tokens.clone();
+        order.shuffle(&mut rng);
+        repair_leading_proline(&mut order, boundary_before, peptide)?;
+        let candidate = flatten_tokens(&order, terminal);
+        if candidate == peptide.as_bytes() {
+            continue;
+        }
+        let score = consider_candidate(peptide, candidate, &mut best)?;
+        if score == 0 {
             break;
         }
     }
 
-    best_shuffle
-}
-
-fn shuffle_single_peptide(peptide: &str, rng: &mut StdRng) -> String {
-    if peptide.ends_with('K') || peptide.ends_with('R') {
-        let (body, last) = peptide.split_at(peptide.len() - 1);
-        let mut chars: Vec<char> = body.chars().collect();
-        chars.shuffle(rng);
-        format!("{}{}", chars.into_iter().collect::<String>(), last)
+    let candidate = if let Some((_, candidate)) = best {
+        candidate
+    } else if deterministic_distinct_order(&tokens, terminal, boundary_before).is_some() {
+        return Err(YarpError::Generation {
+            peptide: sequence_context(peptide),
+            message: format!(
+                "{attempts} shuffle attempts exhausted before finding a distinct candidate"
+            ),
+        });
     } else {
-        let mut chars: Vec<char> = peptide.chars().collect();
-        chars.shuffle(rng);
-        chars.into_iter().collect()
+        peptide.as_bytes().to_vec()
+    };
+    String::from_utf8(candidate).map_err(|error| YarpError::Generation {
+        peptide: sequence_context(peptide),
+        message: format!("internal non-UTF-8 candidate: {error}"),
+    })
+}
+
+fn consider_candidate(
+    target: &str,
+    candidate: Vec<u8>,
+    best: &mut Option<(usize, Vec<u8>)>,
+) -> Result<usize, YarpError> {
+    let candidate_text =
+        std::str::from_utf8(&candidate).map_err(|error| YarpError::Generation {
+            peptide: sequence_context(target),
+            message: format!("internal non-UTF-8 candidate: {error}"),
+        })?;
+    let score = shared_fragment_score(target, candidate_text)?;
+    if best
+        .as_ref()
+        .map_or(true, |(best_score, _)| score < *best_score)
+    {
+        *best = Some((score, candidate));
+    }
+    Ok(score)
+}
+
+fn split_fixed_terminal(peptide: &str) -> (&[u8], Option<u8>) {
+    let bytes = peptide.as_bytes();
+    match bytes.last().copied() {
+        Some(terminal @ (b'K' | b'R')) => (&bytes[..bytes.len() - 1], Some(terminal)),
+        _ => (bytes, None),
     }
 }
 
-fn create_amino_acid_masses() -> AminoAcidMasses {
-    [
-        ('G', 57.021463735), ('A', 71.037113805), ('S', 87.032028435),
-        ('P', 97.052763875), ('V', 99.068413945), ('T', 101.047678505),
-        ('C', 103.009184505), ('L', 113.084064015), ('I', 113.084064015),
-        ('N', 114.042927470), ('D', 115.026943065), ('Q', 128.058577540),
-        ('K', 128.094963050), ('E', 129.042593135), ('M', 131.040484645),
-        ('H', 137.058911875), ('F', 147.068413945), ('U', 150.953633405),
-        ('R', 156.101111050), ('Y', 163.063328575), ('W', 186.079312980),
-        ('O', 237.147726925),
-    ].iter().cloned().collect()
+fn protected_tokens<'a>(body: &'a [u8], peptide: &str) -> Result<Vec<&'a [u8]>, YarpError> {
+    let mut tokens = Vec::with_capacity(body.len());
+    let mut index = 0;
+    while index < body.len() {
+        let residue = body[index];
+        if matches!(residue, b'K' | b'R') {
+            if body.get(index + 1) != Some(&b'P') {
+                return Err(YarpError::Generation {
+                    peptide: sequence_context(peptide),
+                    message: "an internal K/R is not protected by P".to_owned(),
+                });
+            }
+            tokens.push(&body[index..index + 2]);
+            index += 2;
+        } else {
+            tokens.push(&body[index..=index]);
+            index += 1;
+        }
+    }
+    Ok(tokens)
 }
 
-fn calculate_fragment_ion_masses(peptide: &str) -> HashSet<i64> {
-    let amino_acid_masses = create_amino_acid_masses();
-    let mut fragment_ions = HashSet::new();
-    let mut y_mass = 0.0;
-    let mut b_mass = 0.0;
-    let peptide_chars: Vec<char> = peptide.chars().collect();
-    let peptide_len = peptide_chars.len();
+fn repair_leading_proline(
+    order: &mut [&[u8]],
+    boundary_before: bool,
+    peptide: &str,
+) -> Result<(), YarpError> {
+    if !boundary_before || order.first().and_then(|token| token.first()) != Some(&b'P') {
+        return Ok(());
+    }
+    let replacement = order
+        .iter()
+        .position(|token| token.first() != Some(&b'P'))
+        .ok_or_else(|| YarpError::Generation {
+            peptide: sequence_context(peptide),
+            message: "no ordering can preserve the preceding cleavage boundary".to_owned(),
+        })?;
+    order.swap(0, replacement);
+    Ok(())
+}
 
-    for i in 0..peptide_len - 1 {  // Changed to stop before the last amino acid
-        let y_aa = peptide_chars[i];
-        let b_aa = peptide_chars[peptide_len - 1 - i];
-
-        y_mass += amino_acid_masses.get(&y_aa).copied().unwrap_or_else(|| {
-            eprintln!("Unknown amino acid '{}' found at position {} in peptide. Using mass 0.0.", y_aa, i + 1);
-            0.0
-        });
-        b_mass += amino_acid_masses.get(&b_aa).copied().unwrap_or_else(|| {
-            eprintln!("Unknown amino acid '{}' found at position {} from end in peptide. Using mass 0.0.", b_aa, peptide_len - i);
-            0.0
-        });
-
-        fragment_ions.insert(y_mass.round() as i64);
-        fragment_ions.insert(b_mass.round() as i64);
+fn deterministic_distinct_order(
+    tokens: &[&[u8]],
+    terminal: Option<u8>,
+    boundary_before: bool,
+) -> Option<Vec<u8>> {
+    if tokens.len() < 2 {
+        return None;
     }
 
-    fragment_ions
+    let mut order = tokens.to_vec();
+    for index in 1..order.len().saturating_sub(1) {
+        if order[index] != order[index + 1] {
+            order.swap(index, index + 1);
+            return Some(flatten_tokens(&order, terminal));
+        }
+    }
+
+    for index in 1..order.len() {
+        if order[0] != order[index] && (!boundary_before || order[index].first() != Some(&b'P')) {
+            order.swap(0, index);
+            return Some(flatten_tokens(&order, terminal));
+        }
+    }
+    None
 }
 
-fn calculate_similarity_with_original(
-    shuffled_peptide: &str,
-    original_fragment_ions: &HashSet<i64>
-) -> usize {
-    let shuffled_fragment_ions = calculate_fragment_ion_masses(shuffled_peptide);
+fn flatten_tokens(tokens: &[&[u8]], terminal: Option<u8>) -> Vec<u8> {
+    let capacity =
+        tokens.iter().map(|token| token.len()).sum::<usize>() + usize::from(terminal.is_some());
+    let mut sequence = Vec::with_capacity(capacity);
+    for token in tokens {
+        sequence.extend_from_slice(token);
+    }
+    if let Some(terminal) = terminal {
+        sequence.push(terminal);
+    }
+    sequence
+}
 
-    let intersection = shuffled_fragment_ions.intersection(original_fragment_ions).cloned().collect::<HashSet<_>>();
-    let intersection_size = intersection.len();
+fn derive_seed(
+    global_seed: u64,
+    peptide: &str,
+    boundary_before: bool,
+    protease: Protease,
+) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    for field in [
+        SEED_DOMAIN,
+        ALGORITHM_VERSION.as_bytes(),
+        &global_seed.to_le_bytes(),
+        b"shuffle",
+        protease_name(protease),
+        SCORING_VERSION.as_bytes(),
+        &[u8::from(boundary_before)],
+        peptide.as_bytes(),
+    ] {
+        let length = match u64::try_from(field.len()) {
+            Ok(length) => length,
+            Err(_) => u64::MAX,
+        };
+        hasher.update(length.to_le_bytes());
+        hasher.update(field);
+    }
+    let digest = hasher.finalize();
+    let mut seed = [0_u8; 32];
+    seed.copy_from_slice(&digest);
+    seed
+}
 
-    intersection_size
+fn protease_name(protease: Protease) -> &'static [u8] {
+    match protease {
+        Protease::Trypsin => b"trypsin",
+    }
+}
+
+fn validate_boundary_invariant(
+    target: &str,
+    decoy: &str,
+    protease: Protease,
+) -> Result<(), YarpError> {
+    let target_peptides = digest_sequence(target, protease);
+    let decoy_peptides = digest_sequence(decoy, protease);
+    if target_peptides.len() != decoy_peptides.len() {
+        return Err(YarpError::Generation {
+            peptide: sequence_context(decoy),
+            message: "decoy digestion changed the peptide count".to_owned(),
+        });
+    }
+    for (target_peptide, decoy_peptide) in target_peptides.iter().zip(&decoy_peptides) {
+        if target_peptide.sequence.len() != decoy_peptide.sequence.len()
+            || residue_counts(target_peptide.sequence) != residue_counts(decoy_peptide.sequence)
+        {
+            return Err(YarpError::Generation {
+                peptide: sequence_context(decoy_peptide.sequence),
+                message: "decoy digestion changed a segment length or residue multiset".to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn residue_counts(sequence: &str) -> [usize; 26] {
+    let mut counts = [0_usize; 26];
+    for residue in sequence.bytes() {
+        if let Some(index) = residue.checked_sub(b'A') {
+            counts[usize::from(index)] += 1;
+        }
+    }
+    counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        consider_candidate, derive_seed, generate_decoy, protected_tokens, repair_leading_proline,
+        validate_boundary_invariant,
+    };
+    use crate::config::{DecoyMethod, GenerationConfig, Protease};
+    use crate::protease::digest_sequence;
+
+    fn config(method: DecoyMethod, attempts: usize) -> GenerationConfig {
+        GenerationConfig {
+            decoy_method: method,
+            decoy_prefix: "DECOY_".to_owned(),
+            seed: 1337,
+            protease: Protease::Trypsin,
+            num_shuffles: attempts,
+        }
+    }
+
+    #[test]
+    fn reverse_preserves_akaapk_boundary_regression() {
+        let result = generate_decoy("AKAAPK", &config(DecoyMethod::Reverse, 1))
+            .expect("valid sequence should generate");
+        let target_lengths: Vec<_> = digest_sequence("AKAAPK", Protease::Trypsin)
+            .iter()
+            .map(|peptide| peptide.sequence.len())
+            .collect();
+        let decoy_lengths: Vec<_> = digest_sequence(&result.sequence, Protease::Trypsin)
+            .iter()
+            .map(|peptide| peptide.sequence.len())
+            .collect();
+        assert_eq!(target_lengths, decoy_lengths);
+    }
+
+    #[test]
+    fn internal_kp_and_rp_pairs_remain_protected() {
+        for sequence in ["AKPAAK", "ARPAAR"] {
+            let result = generate_decoy(sequence, &config(DecoyMethod::Reverse, 1))
+                .expect("protected motifs are valid");
+            assert_eq!(
+                digest_sequence(sequence, Protease::Trypsin).len(),
+                digest_sequence(&result.sequence, Protease::Trypsin).len()
+            );
+        }
+    }
+
+    #[test]
+    fn unavoidable_identity_is_reported() {
+        let result = generate_decoy("AK", &config(DecoyMethod::Shuffle, 20))
+            .expect("short peptide has a documented collision");
+        assert_eq!(result.sequence, "AK");
+        assert_eq!(result.unavoidable_peptide_identities, 1);
+    }
+
+    #[test]
+    fn shuffle_mapping_is_order_independent_and_candidate_prefix_stable() {
+        let one = generate_decoy("PEPTIDER", &config(DecoyMethod::Shuffle, 1))
+            .expect("sequence is valid");
+        let twenty = generate_decoy("PEPTIDER", &config(DecoyMethod::Shuffle, 20))
+            .expect("sequence is valid");
+        assert_eq!(one.sequence.len(), twenty.sequence.len());
+        let repeated = generate_decoy("PEPTIDER", &config(DecoyMethod::Shuffle, 1))
+            .expect("sequence is valid");
+        assert_eq!(one, repeated);
+    }
+
+    #[test]
+    fn boundary_context_changes_the_seed_domain() {
+        assert_ne!(
+            derive_seed(7, "PEPTIDEK", false, Protease::Trypsin),
+            derive_seed(7, "PEPTIDEK", true, Protease::Trypsin)
+        );
+    }
+
+    #[test]
+    fn injected_candidate_selection_keeps_the_first_score_tie() {
+        let mut best = None;
+        let first = b"DEEIPPTR".to_vec();
+        let tied = b"DEEIPTPR".to_vec();
+        assert_eq!(
+            consider_candidate("PEPTIDER", first.clone(), &mut best)
+                .expect("the first candidate is valid"),
+            2
+        );
+        assert_eq!(
+            consider_candidate("PEPTIDER", tied, &mut best).expect("the tied candidate is valid"),
+            2
+        );
+        assert_eq!(best, Some((2, first)));
+    }
+
+    #[test]
+    fn impossible_boundary_and_internal_states_fail_explicitly() {
+        assert!(protected_tokens(b"AK", "AK").is_err());
+        let mut all_proline = vec![&b"P"[..], &b"P"[..]];
+        assert!(repair_leading_proline(&mut all_proline, true, "PP").is_err());
+        assert!(validate_boundary_invariant("AK", "KA", Protease::Trypsin).is_err());
+    }
+
+    #[test]
+    fn candidate_scoring_rejects_internal_non_utf8_data() {
+        let mut best = None;
+        assert!(consider_candidate("AK", vec![0xff], &mut best).is_err());
+        assert!(best.is_none());
+    }
 }

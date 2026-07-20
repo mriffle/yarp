@@ -1,0 +1,21 @@
+fixture_id = "GOLD-IONS-GAK-001"
+requirements = ["YARP-SCORE-001", "YARP-SCORE-002", "YARP-FIXTURE-005"]
+peptide = "GAK"
+output_sha256 = "63d7c231806d761938803ec7091302f0c7391ff59628df704ca99fd5be30d18d"
+mass_unit = "microdalton"
+proton_uda = 1007276
+water_uda = 18010565
+tolerance_uda = 10000
+author = "OpenAI Codex independent-oracle implementation"
+review_status = "requires-human-review"
+
+manual_derivation = """
+Residues: G=57,021,464; A=71,037,114; K=128,094,963 µDa.
+b1 = G + proton = 58,028,740.
+b2 = G + A + proton = 129,065,854.
+y1 = K + water + proton = 147,112,804.
+y2 = A + K + water + proton = 218,149,918.
+The precursor is excluded and every row is a distinct series/ordinal occurrence.
+"""
+mass_source = "Unimod monoisotopic elemental values; integer table fixed by YARP-SCORE-002"
+mass_source_url = "https://www.unimod.org/masses.html"

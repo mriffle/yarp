@@ -1,0 +1,186 @@
+name: Scheduled validation
+
+on:
+  schedule:
+    - cron: "17 8 * * 1"
+  workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: Seconds to fuzz each target
+        required: false
+        default: "60"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_AUDIT_VERSION: 0.22.2
+  CARGO_DENY_VERSION: 0.20.2
+  CARGO_FUZZ_VERSION: 0.13.2
+  CARGO_LLVM_COV_VERSION: 0.8.7
+  CARGO_MUTANTS_VERSION: 27.1.0
+  NIGHTLY_TOOLCHAIN: nightly-2026-07-15
+
+jobs:
+  scientific-quality:
+    name: Scientific quality report
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build release binary from lockfile
+        run: cargo build --locked --release
+      - name: Generate and enforce invariant report
+        run: sh scripts/scientific_quality_report.sh target/scientific/scientific-validation.json
+      - name: Archive scientific quality report
+        uses: actions/upload-artifact@v7
+        with:
+          name: scientific-quality-report
+          path: target/scientific/scientific-validation.json
+          if-no-files-found: error
+          retention-days: 30
+
+  differential-reference:
+    name: Independent differential reference
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Validate reference calculations and fixtures
+        run: sh scripts/run_reference_validation.sh
+
+  differential-openms:
+    name: Pinned OpenMS differential digestion
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compare reviewed peptides with OpenMS Digestor
+        run: sh scripts/run_openms_validation.sh
+
+  dependency-audit:
+    name: Dependency security and license policy
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install pinned audit tools
+        run: |
+          cargo +stable install --locked --version "$CARGO_AUDIT_VERSION" cargo-audit
+          cargo +stable install --locked --version "$CARGO_DENY_VERSION" cargo-deny
+      - name: Audit locked dependencies
+        run: cargo audit | tee cargo-audit.txt
+      - name: Enforce dependency licenses, sources, and bans
+        run: cargo deny --locked --all-features check licenses bans sources 2>&1 | tee cargo-deny.txt
+      - name: Record dependency graph
+        run: cargo tree --locked --all-features > dependency-tree.txt
+      - name: Archive dependency reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dependency-reports
+          path: |
+            cargo-audit.txt
+            cargo-deny.txt
+            dependency-tree.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup component add llvm-tools-preview
+      - name: Install pinned cargo-llvm-cov
+        run: cargo +stable install --locked --version "$CARGO_LLVM_COV_VERSION" cargo-llvm-cov
+      - name: Generate coverage report and enforce initial thresholds
+        run: >-
+          cargo llvm-cov --locked --workspace --all-features --all-targets
+          --lcov --output-path lcov.info --fail-under-lines 90
+          --fail-under-regions 90
+      - name: Archive coverage
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-lcov
+          path: lcov.info
+          if-no-files-found: error
+          retention-days: 30
+
+  miri:
+    name: Miri library tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install date-pinned nightly Miri
+        run: rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal --component miri
+      - name: Run library suite under Miri
+        run: cargo +"$NIGHTLY_TOOLCHAIN" miri test --locked --lib
+
+  fuzz:
+    name: Bounded fuzz campaign
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '60' }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install pinned nightly and cargo-fuzz
+        run: |
+          rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal
+          cargo +stable install --locked --version "$CARGO_FUZZ_VERSION" cargo-fuzz
+      - name: Run every fuzz target
+        run: sh scripts/run_fuzz_targets.sh "$FUZZ_SECONDS"
+      - name: Archive minimized crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-failures
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+          retention-days: 30
+
+  mutation:
+    name: Core mutation testing
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install pinned cargo-mutants
+        run: cargo +stable install --locked --version "$CARGO_MUTANTS_VERSION" cargo-mutants
+      - name: Run mutations
+        run: cargo mutants --locked --workspace --timeout 300 --jobs 2 --output mutants.out
+      - name: Archive mutation report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutation-report
+          path: mutants.out
+          if-no-files-found: warn
+          retention-days: 30
+
+  benchmarks:
+    name: Benchmarks and scaling
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - name: Run benchmark suite
+        run: cargo bench --locked --all-features -- --noplot
+      - name: Measure peak memory and end-to-end scaling
+        run: sh scripts/measure_peak_memory.sh target/performance/peak-memory.tsv
+      - name: Archive Criterion reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-reports
+          path: |
+            target/criterion
+            target/performance/peak-memory.tsv
+          if-no-files-found: warn
+          retention-days: 30
